@@ -4,4 +4,14 @@ import { defineConfig } from 'vite';
 // path (root, subdirectory, or file://) instead of only from the server root.
 export default defineConfig({
   base: './',
+  server: {
+    // Dev server proxies the arena WebSocket to the game server (`npm run server`).
+    proxy: {
+      '/ws': {
+        target: 'ws://localhost:8080',
+        ws: true,
+        changeOrigin: true,
+      },
+    },
+  },
 });

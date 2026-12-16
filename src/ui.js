@@ -27,7 +27,14 @@ function makeEl(tag, cls, html) {
 const COMPASS_PX = 4.2;        // pixels per degree
 const COMPASS_W = 396;
 const COMPASS_CENTER = COMPASS_W / 2;
-const SCREENS = ['title', 'select', 'briefing', 'pause', 'dead', 'results', 'ending'];
+const SCREENS = ['title', 'arena', 'select', 'briefing', 'pause', 'dead', 'results', 'ending'];
+
+function defaultArenaUrl() {
+  if (typeof location === 'undefined') return 'ws://localhost:8080/ws';
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const host = location.host || 'localhost:8080';
+  return `${proto}//${host}/ws`;
+}
 
 function fmtTime(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -95,6 +102,9 @@ export class UI {
     this.compassObj = $('compass-obj');
     this.toastsEl = $('toasts');
     this.feedEl = $('feed');
+    this.arenaBoardEl = $('arena-board');
+    this.arenaDeathEl = $('arena-death');
+    this.arenaResultEl = $('arena-result');
 
     // dynamic: lock hint + damage vignette
     this.lockHint = makeEl('div', 'hidden', 'CLICK TO ENGAGE MOUSE LOOK');
@@ -163,6 +173,26 @@ export class UI {
     };
 
     click('btn-start', (game) => { game.audio.play('confirm'); game.openSelect(); });
+    click('btn-title-arena', (game) => { game.audio.play('confirm'); game.openArena(); });
+    click('btn-arena-back', (game) => { game.quitToTitle(); });
+    click('btn-arena-connect', (game) => {
+      const nameEl = $('arena-name');
+      const urlEl = $('arena-url');
+      const name = ((nameEl && nameEl.value) || '').trim() || 'ROOK';
+      let url = ((urlEl && urlEl.value) || '').trim();
+      if (!url) url = defaultArenaUrl();
+      if (!/^wss?:\/\//i.test(url)) url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + url;
+      try { localStorage.setItem('ggo_callsign_v1', name); } catch (e) { /* ignore */ }
+      game.connectArena(url, name);
+    });
+    for (const id of ['arena-name', 'arena-url']) {
+      const el = $(id);
+      if (!el) continue;
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); const b = $('btn-arena-connect'); if (b) b.click(); }
+      });
+      el.addEventListener('click', (e) => e.stopPropagation());
+    }
     click('btn-howto', (game) => {
       game.audio.play('ui');
       $('howto-panel').classList.toggle('hidden');
@@ -333,7 +363,187 @@ export class UI {
 
   showPause() {
     this._showScreen('pause');
+    const arena = !!(this.game && this.game.mode === 'arena');
+    const restart = $('btn-pause-restart');
+    if (restart) restart.classList.toggle('hidden', arena);
+    const quit = $('btn-pause-quit');
+    if (quit) quit.textContent = arena ? 'LEAVE ARENA → TITLE' : 'ABANDON → TITLE';
     this.syncMute();
+  }
+
+  // -------------------------------------------------------------------------
+  // Multiplayer arena UI
+  // -------------------------------------------------------------------------
+  showArenaLobby() {
+    this._showScreen('arena');
+    this.hideHud();
+    this.hideArenaOverlays();
+    const urlEl = $('arena-url');
+    if (urlEl && !urlEl.value) urlEl.value = defaultArenaUrl();
+    const nameEl = $('arena-name');
+    if (nameEl && !nameEl.value) {
+      let saved = '';
+      try { saved = localStorage.getItem('ggo_callsign_v1') || ''; } catch (e) { /* ignore */ }
+      nameEl.value = saved || ('ROOK-' + Math.floor(10 + Math.random() * 89));
+    }
+    this.setArenaStatus('READY — START THE SERVER WITH `npm run server` IF IT IS NOT ALREADY RUNNING', '');
+    this.syncMute();
+  }
+
+  setArenaStatus(text, kind = '') {
+    const el = $('arena-status');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'arena-status' + (kind ? ` ${kind}` : '');
+  }
+
+  startArenaHud(level, info = {}) {
+    this.startHud(level);
+    $('meta-name').textContent = `ARENA // ${level.title}`;
+    $('tc-num').textContent = 'MULTIPLAYER ARENA';
+    $('tc-title').textContent = level.title;
+    $('tc-jp').textContent = level.jp;
+    $('tc-loc').textContent = level.location;
+    this.setObjective(`DEATHMATCH · FIRST TO ${info.fragLimit ?? 25}`);
+    this.controlsHint.textContent = 'WASD MOVE · SHIFT SPRINT · SPACE JUMP · CTRL CROUCH · R RELOAD · 1-4 WEAPONS · ESC MENU';
+    this.hideArenaOverlays();
+    if (this.arenaBoardEl) this.arenaBoardEl.classList.remove('hidden');
+    this._cache.boardKey = '';
+    this._cache.aName = ''; this._cache.aTime = ''; this._cache.aKills = ''; this._cache.aScore = '';
+    this._cache.arenaObjHidden = false;
+  }
+
+  hideArenaOverlays() {
+    this.hideArenaDeath();
+    this.hideArenaResult();
+    if (this.arenaBoardEl) {
+      this.arenaBoardEl.classList.add('hidden');
+      this.arenaBoardEl.innerHTML = '';
+      this._cache.boardKey = '';
+    }
+  }
+
+  updateArenaBoard(data) {
+    const el = this.arenaBoardEl;
+    if (!el || !data) return;
+    const players = data.players || [];
+    const key = players.map((p) => `${p.id}:${p.name}:${p.kills || 0}:${p.deaths || 0}:${p.alive ? 1 : 0}:${p.bot ? 1 : 0}`).join('|') +
+      `|${data.myId}|${data.fragLimit}`;
+    if (this._cache.boardKey === key) return;
+    this._cache.boardKey = key;
+    el.innerHTML = '';
+    const head = makeEl('div', 'ab-head');
+    head.appendChild(makeEl('span', '', 'DEATHMATCH'));
+    head.appendChild(makeEl('b', '', `FIRST TO ${data.fragLimit ?? 25}`));
+    el.appendChild(head);
+    const list = makeEl('div', 'ab-list');
+    players.slice(0, 8).forEach((pl, idx) => {
+      const row = makeEl('div', `ab-row${pl.id === data.myId ? ' me' : ''}${pl.alive ? '' : ' down'}`);
+      row.appendChild(makeEl('span', 'ab-rank', String(idx + 1)));
+      const name = makeEl('span', 'ab-name', '');
+      name.textContent = (pl.bot ? '◆ ' : '') + String(pl.name || 'OPERATIVE');
+      row.appendChild(name);
+      row.appendChild(makeEl('span', 'ab-kd', `${pl.kills || 0} / ${pl.deaths || 0}`));
+      list.appendChild(row);
+    });
+    if (!players.length) list.appendChild(makeEl('div', 'ab-empty', 'WAITING FOR OPERATIVES…'));
+    el.appendChild(list);
+  }
+
+  showArenaDeath(info) {
+    const el = this.arenaDeathEl;
+    if (!el) return;
+    const by = $('arena-death-by');
+    if (by) {
+      by.innerHTML = '';
+      const lbl = document.createElement('span');
+      lbl.textContent = 'BY ';
+      const b = document.createElement('b');
+      b.textContent = (info && info.byName) || 'WORLD';
+      const rest = document.createElement('span');
+      let wname = '';
+      if (info && info.weapon) wname = WEAPONS[info.weapon] ? WEAPONS[info.weapon].name : String(info.weapon).toUpperCase();
+      rest.textContent = (wname ? ` · ${wname}` : '') + (info && info.head ? ' · HEADSHOT' : '');
+      by.appendChild(lbl); by.appendChild(b); by.appendChild(rest);
+    }
+    const sec = $('arena-death-sec');
+    if (sec) sec.textContent = Math.max(1, Math.ceil(((info && info.respawnMs) || 3500) / 1000));
+    el.classList.remove('hidden');
+  }
+
+  updateArenaDeath(seconds) {
+    const sec = $('arena-death-sec');
+    if (!sec) return;
+    const v = String(Math.max(0, Math.ceil(seconds)));
+    if (sec.textContent !== v) sec.textContent = v;
+  }
+
+  hideArenaDeath() {
+    if (this.arenaDeathEl) this.arenaDeathEl.classList.add('hidden');
+  }
+
+  showArenaResult(result) {
+    const el = this.arenaResultEl;
+    if (!el) return;
+    const title = $('arena-result-title');
+    const reason = $('arena-result-reason');
+    const board = $('arena-result-board');
+    const winner = result && result.winner;
+    if (title) title.textContent = winner ? `${winner.name} WINS` : 'MATCH COMPLETE';
+    if (reason) reason.textContent = String((result && result.reason) || 'MATCH OVER').toUpperCase();
+    if (board) {
+      board.innerHTML = '';
+      const hdr = makeEl('div', 'arb-row head');
+      ['#', 'OPERATIVE', 'FRAGS', 'DEATHS'].forEach((t, i) => {
+        const s = document.createElement('span');
+        s.textContent = t;
+        if (i === 0) s.className = 'arb-rank';
+        hdr.appendChild(s);
+      });
+      board.appendChild(hdr);
+      const myId = this.game && this.game.arena ? this.game.arena.myId : null;
+      ((result && result.scoreboard) || []).forEach((row, idx) => {
+        const r = makeEl('div', `arb-row${row.id === myId ? ' me' : ''}`);
+        const vals = [String(idx + 1), (row.bot ? '◆ ' : '') + String(row.name || 'OPERATIVE'), String(row.kills || 0), String(row.deaths || 0)];
+        vals.forEach((v, i) => {
+          const s = document.createElement('span');
+          s.textContent = v;
+          if (i === 0) s.className = 'arb-rank';
+          r.appendChild(s);
+        });
+        board.appendChild(r);
+      });
+    }
+    el.classList.remove('hidden');
+  }
+
+  updateArenaResult(seconds) {
+    const sec = $('arena-result-sec');
+    if (!sec) return;
+    const v = String(Math.max(0, Math.ceil(seconds)));
+    if (sec.textContent !== v) sec.textContent = v;
+  }
+
+  hideArenaResult() {
+    if (this.arenaResultEl) this.arenaResultEl.classList.add('hidden');
+  }
+
+  arenaKillFeed(byName, victimName, weaponName, head, byMe, victimMe) {
+    const el = makeEl('div', `feed-item arena${head ? ' head' : ''}${byMe ? ' mine' : ''}${victimMe ? ' died' : ''}`);
+    const span = document.createElement('span');
+    span.textContent = `${byName} ▸ ${victimName}`;
+    const b = document.createElement('b');
+    b.textContent = `${String(weaponName || '').toUpperCase()}${head ? ' ⌖' : ''}`;
+    el.appendChild(span);
+    el.appendChild(b);
+    this.feedEl.appendChild(el);
+    while (this.feedEl.querySelectorAll('.feed-item').length > 6) {
+      const first = this.feedEl.querySelector('.feed-item');
+      const idx = this.floaters.findIndex((f) => f.el === first);
+      if (idx >= 0) this.floaters.splice(idx, 1);
+      if (first && first.parentNode) first.parentNode.removeChild(first);
+    }
+    this.floaters.push({ el, t: 0, dur: 3.6, slideIn: 26, slideOut: 12, inFrac: 0.06, outFrac: 0.84 });
   }
 
   hideTitleCard(instant = false) {
@@ -683,6 +893,7 @@ export class UI {
     if (!p || !game.world) return;
     const c = this._cache;
     const state = game.state;
+    const arena = game.mode === 'arena' && game.arena ? game.arena : null;
 
     // JS-driven transient overlays (independent of CSS animation timeline)
     this._updateFloaters(dt);
@@ -763,19 +974,41 @@ export class UI {
     }
 
     // ---- mission meta ----
-    const tm = fmtTime(game.stats.time);
-    if (c.time !== tm) { c.time = tm; $('meta-time').textContent = tm; }
-    if (c.kills !== game.stats.kills) {
-      c.kills = game.stats.kills;
-      const el = $('meta-kills');
-      el.textContent = game.stats.kills;
-      el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
-    }
-    if (c.score !== game.stats.score) {
-      c.score = game.stats.score;
-      const el = $('meta-score');
-      el.textContent = game.stats.score;
-      el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+    if (arena) {
+      const nameTxt = `ARENA // ${game.level ? game.level.title : 'NEON FOUNDRY'}`;
+      if (c.aName !== nameTxt) { c.aName = nameTxt; $('meta-name').textContent = nameTxt; }
+      const tm = fmtTime(arena.timeLeft || 0);
+      if (c.aTime !== tm) { c.aTime = tm; $('meta-time').textContent = tm; }
+      const mine = arena.players.get(arena.myId) || {};
+      const kills = mine.kills || 0;
+      if (c.aKills !== kills) {
+        c.aKills = kills;
+        const el = $('meta-kills');
+        el.textContent = kills;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
+      const score = mine.score ?? kills;
+      if (c.aScore !== score) {
+        c.aScore = score;
+        const el = $('meta-score');
+        el.textContent = score;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
+    } else {
+      const tm = fmtTime(game.stats.time);
+      if (c.time !== tm) { c.time = tm; $('meta-time').textContent = tm; }
+      if (c.kills !== game.stats.kills) {
+        c.kills = game.stats.kills;
+        const el = $('meta-kills');
+        el.textContent = game.stats.kills;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
+      if (c.score !== game.stats.score) {
+        c.score = game.stats.score;
+        const el = $('meta-score');
+        el.textContent = game.stats.score;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
     }
 
     // ---- boss bar ----
@@ -804,7 +1037,7 @@ export class UI {
     if (def) {
       const spread = currentSpread(game);
       const gap = 5 + spread * 420;
-      const hide = p.dead || p.adsT > 0.55 || (p.sprinting && p.sprintAmt > 0.4);
+      const hide = p.dead || (arena && arena.ended) || p.adsT > 0.55 || (p.sprinting && p.sprintAmt > 0.4);
       const op = hide ? 0 : 1;
       if (c.chGap !== gap || c.chOp !== op) {
         c.chGap = gap; c.chOp = op;
@@ -840,24 +1073,33 @@ export class UI {
     // ---- compass + objective marker ----
     const heading = (((-p.yaw * 180) / Math.PI) % 360 + 360) % 360;
     this.compassStrip.style.transform = `translate3d(${(COMPASS_CENTER - heading * COMPASS_PX).toFixed(1)}px,0,0)`;
-    let tx = game.world.extractionPos.x, tz = game.world.extractionPos.z;
-    if (game.bossFight && game.boss && !game.boss.dead) { tx = game.boss.x; tz = game.boss.z; }
-    const dx = tx - p.pos.x, dz = tz - p.pos.z;
-    const dist = Math.hypot(dx, dz);
-    const bearing = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
-    const delta = wrapDeg(bearing - heading);
-    const objX = Math.max(12, Math.min(COMPASS_W - 12, COMPASS_CENTER + delta * COMPASS_PX));
-    const objOff = Math.abs(delta) > 46;
-    if (c.objX !== objX || c.objOff !== objOff) {
-      c.objX = objX; c.objOff = objOff;
-      this.compassObj.style.transform = `translate3d(${objX.toFixed(1)}px,0,0)`;
-      this.compassObj.style.opacity = objOff ? '0.5' : '1';
+    if (arena) {
+      if (c.arenaObjHidden !== true) {
+        c.arenaObjHidden = true;
+        this.compassObj.style.opacity = '0';
+        $('obj-dist').textContent = '';
+      }
+    } else {
+      c.arenaObjHidden = false;
+      let tx = game.world.extractionPos.x, tz = game.world.extractionPos.z;
+      if (game.bossFight && game.boss && !game.boss.dead) { tx = game.boss.x; tz = game.boss.z; }
+      const dx = tx - p.pos.x, dz = tz - p.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const bearing = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+      const delta = wrapDeg(bearing - heading);
+      const objX = Math.max(12, Math.min(COMPASS_W - 12, COMPASS_CENTER + delta * COMPASS_PX));
+      const objOff = Math.abs(delta) > 46;
+      if (c.objX !== objX || c.objOff !== objOff) {
+        c.objX = objX; c.objOff = objOff;
+        this.compassObj.style.transform = `translate3d(${objX.toFixed(1)}px,0,0)`;
+        this.compassObj.style.opacity = objOff ? '0.5' : '1';
+      }
+      const distM = `${Math.max(1, Math.round(dist))}M`;
+      if (c.distM !== distM) { c.distM = distM; $('obj-dist').textContent = distM; }
     }
-    const distM = `${Math.max(1, Math.round(dist))}M`;
-    if (c.distM !== distM) { c.distM = distM; $('obj-dist').textContent = distM; }
 
     // ---- lock hint ----
-    const needLock = state === 'playing' && !game.bypassLock && !p.dead && document.pointerLockElement !== game.canvas;
+    const needLock = state === 'playing' && !game.bypassLock && !p.dead && !(arena && arena.ended) && document.pointerLockElement !== game.canvas;
     if (c.needLock !== needLock) {
       c.needLock = needLock;
       this.lockHint.classList.toggle('hidden', !needLock);

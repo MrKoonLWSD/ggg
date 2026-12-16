@@ -8,13 +8,16 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
+    "server": "node server/index.js",
+    "start": "node server/index.js",
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@fontsource/bebas-neue": "^5.3.1",
     "@fontsource/noto-sans-jp": "^5.3.1",
     "@fontsource/rajdhani": "^5.3.1",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "playwright-core": "^1.66.0",

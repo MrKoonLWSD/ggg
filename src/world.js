@@ -58,7 +58,7 @@ export class World {
     this._buildWalls();
     this._buildProps();
     this._buildDecor();
-    this._buildExtraction();
+    if (!opts.arena) this._buildExtraction();
 
     if (!opts.titleOnly) {
       addWallSigns(this.root, this, this.rnd);
@@ -394,7 +394,7 @@ export class World {
     this.time = t;
     this.sky.update(t);
     this.weather.update(dt);
-    this.extractionPad.update(t);
+    if (this.extractionPad) this.extractionPad.update(t);
     for (const fn of this.decorUpdaters) fn(t);
   }
 

@@ -2,6 +2,8 @@
 // Levels are built from compact floor plans: solid rectangles + placed markers.
 // Every marker is validated in tests/levels.test.mjs (connectivity, duplicates, pickups).
 
+import { ARENA_LEVEL as SHARED_ARENA_LEVEL } from './shared/arena-map.js';
+
 export const CELL = 4.2;
 
 export function buildMap(W, H, blocks, marks) {
@@ -197,6 +199,37 @@ export const THEMES = {
       { text: 'EXTRACTION', color: '#ff9e4a', bg: '#1d1017' },
     ],
     cutscene: { accent: 0xffd166, vehicle: 'Aurora' },
+  },
+
+  arena: {
+    key: 'arena',
+    label: 'NEON DOJO',
+    sky: {
+      top: 0x04031a, mid: 0x171058, horizon: 0xff2f8e, bottom: 0x07041c,
+      sunColor: 0xffe0f0, sunGlow: 0xff2f8e, sunDir: [0.2, 0.24, -0.95], sunSize: 0.09,
+      cloudColor: 0x3b2d8e, cloudAmount: 0.5, stars: 0.85,
+    },
+    fog: { color: 0x1b1150, near: 50, far: 170 },
+    ambient: { sky: 0x9d8cff, ground: 0x2a1444, intensity: 1.3 },
+    sun: { color: 0xc8d0ff, intensity: 2.5, dir: [-0.25, 0.82, 0.4] },
+    floor: { base: '#171b45', base2: '#101436', line: '#3650a0', accent: '#35f2ff', kind: 'docks' },
+    walls: { base: 0x221a52, base2: 0x1a1440, dark: 0x0d0a26, trim: 0x35f2ff, cap: 0x35277a, hMin: 5.5, hMax: 9 },
+    neon: [0x35f2ff, 0xff2f8e, 0xffd166, 0x8b5cff],
+    crates: [0xff2f8e, 0x35f2ff, 0xffd166, 0x8b5cff, 0x59d98c],
+    windows: [0x35f2ff, 0xff2f8e, 0xffd166, 0x9d8cff],
+    weather: { type: 'petals', count: 130, color: 0x9fe8ff, speed: 1.8, opacity: 0.6, wind: -1.4 },
+    music: { bpm: 136, root: 41.2, mode: [0, 2, 3, 7, 10], style: 'finale' },
+    enemyColor: 0xff2f8e,
+    enemyDark: 0x1a1638,
+    skyline: 0x120d3e,
+    signs: [
+      { text: 'NEON DOJO', color: '#35f2ff', bg: '#0a0a26' },
+      { text: 'ARENA 01', color: '#ff2f8e', bg: '#1a0a2a' },
+      { text: '決闘', color: '#ffd166', bg: '#170d26', vertical: true },
+      { text: 'SECTOR 7', color: '#9d8cff', bg: '#0d0c2c' },
+      { text: 'DEATHMATCH', color: '#35f2ff', bg: '#110a24' },
+    ],
+    cutscene: { accent: 0x35f2ff, vehicle: 'Arena' },
   },
 };
 
@@ -492,6 +525,17 @@ export const LEVELS = [
     },
   },
 ];
+
+// ---------------------------------------------------------------------------
+// ARENA — multiplayer deathmatch map, defined in shared/arena-map.js so the
+// authoritative server and the browser client use the exact same layout.
+// ---------------------------------------------------------------------------
+export const ARENA_LEVEL = SHARED_ARENA_LEVEL;
+export const ARENA_LEVELS = {
+  foundry: SHARED_ARENA_LEVEL,
+  arena: SHARED_ARENA_LEVEL,
+  dojo: SHARED_ARENA_LEVEL,
+};
 
 // Title vista: camera placement for each level's world, in world coordinates.
 export const TITLE_CAM = { pos: [9.5, 10.5, 37], look: [-0.5, 3.6, -24] };

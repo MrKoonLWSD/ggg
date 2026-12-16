@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
-import { LEVELS, TITLE_CAM, CELL } from './levels.js';
+import { LEVELS, TITLE_CAM, CELL, ARENA_LEVEL } from './levels.js';
 import { World } from './world.js';
 import { Enemy } from './enemies.js';
 import { Pickup } from './pickups.js';
@@ -14,6 +14,7 @@ import { Particles, Tracers, FXList, OUTLINE_MAT, clamp, lerp, easeOutCubic, bas
 import { WEAPONS, WEAPON_ORDER, createViewmodels } from './weapons.js';
 import { createCutscene } from './cutscenes.js';
 import { buildMissileModel } from './cutscene_models.js';
+import { ArenaClient } from './arena.js';
 import {
   giveWeapon, switchWeapon, cycleWeapon, startReload, tryFire, updateWeapons,
   updateViewModel, updatePickups, eyePos, damagePlayer, explodeBarrel,
@@ -218,6 +219,8 @@ export class Game {
 
     // ---- persistent state ----
     this.state = 'boot';
+    this.mode = 'campaign';
+    this.arena = null;
     this.time = 0;
     this.levelIndex = 0;
     this.level = null;
@@ -425,7 +428,7 @@ export class Game {
     if (code === 'Escape') {
       if (this.state === 'playing') { this.pause(); return; }
       if (this.state === 'paused') { this.resume(); return; }
-      if (this.state === 'select' || this.state === 'briefing') { this.showTitle(); return; }
+      if (this.state === 'select' || this.state === 'briefing' || this.state === 'arena_lobby') { this.showTitle(); return; }
     }
     if (this.state === 'cutscene') {
       if ((code === 'Space' || code === 'Enter') && !e.repeat) { e.preventDefault(); this.finishCutscene(); }
@@ -515,6 +518,7 @@ export class Game {
   }
 
   showTitle(first = false) {
+    if (this.mode === 'arena' || this.arena || this.state === 'arena_lobby') this._teardownArena();
     this.audio.stopMusic();
     this._clearScene();
     if (this.ui) { this.ui.hideHud(); this.ui.letterbox(false); this.ui.setSubtitle(null); }
@@ -561,6 +565,140 @@ export class Game {
     this.levelIndex = index;
     this.state = 'briefing';
     if (this.ui) this.ui.showBriefing(index);
+  }
+
+  // -------------------------------------------------------------------------
+  // Multiplayer arena
+  // -------------------------------------------------------------------------
+  _teardownArena() {
+    if (this.arena) {
+      try { this.arena.dispose(); } catch (e) { /* ignore */ }
+      this.arena = null;
+    }
+    this.mode = 'campaign';
+    this.pickups = [];
+    this.deathT = 0;
+    if (this.ui && this.ui.hideArenaOverlays) this.ui.hideArenaOverlays();
+  }
+
+  _showArenaLobby(status, kind) {
+    this._clearScene();
+    this.mode = 'campaign';
+    this.level = ARENA_LEVEL;
+    this.levelIndex = 0;
+    this.world = new World(this.scene, this.level, { arena: true });
+    this.state = 'arena_lobby';
+    this.viewmodels.root.visible = false;
+    this.muzzleFlash.visible = false;
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+    this._arenaCamera(0);
+    if (this.ui) {
+      this.ui.showArenaLobby();
+      if (status) this.ui.setArenaStatus(status, kind || '');
+    }
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
+  openArena() {
+    if (this.state !== 'title' && this.state !== 'arena_lobby') return;
+    this.audio.init();
+    this.audio.play('confirm');
+    this._teardownArena();
+    this._showArenaLobby();
+  }
+
+  connectArena(url, name) {
+    this.audio.init();
+    if (!this.arena) this.arena = new ArenaClient(this);
+    if (this.ui) this.ui.setArenaStatus('CONNECTING TO ARENA…');
+    this.arena.connect(url, name);
+  }
+
+  onArenaError(msg) {
+    if (!this.ui) return;
+    if (this.state === 'arena_lobby') this.ui.setArenaStatus(String(msg), 'error');
+    else this.ui.toast(String(msg), 'warn', 0xff5c5c);
+  }
+
+  onArenaDisconnected() {
+    this._teardownArena();
+    this._showArenaLobby('DISCONNECTED FROM ARENA', 'error');
+  }
+
+  startArenaMatch(arena, welcome) {
+    this.arena = arena;
+    this.mode = 'arena';
+    if (arena) arena.disposeRemotes();
+    this._clearScene();
+    this.level = ARENA_LEVEL;
+    this.levelIndex = 0;
+    this.world = new World(this.scene, this.level, { arena: true });
+    this.enemies = [];
+    this.boss = null;
+    this.bossFight = false;
+    this.bossSpawned = false;
+    this.bossCheckpoint = false;
+    this.triggers = [];
+    this.timers = [];
+    this.stats = this.freshStats();
+    this.deathT = 0;
+    this.victoryT = 0;
+    this.shake = 0;
+    this.dialogue = [];
+    this.dialogueCur = null;
+    const p = this.player = newPlayer(0, 0, 0);
+    this.inv = {};
+    for (const id of WEAPON_ORDER) {
+      const def = WEAPONS[id];
+      this.inv[id] = { owned: true, mag: def.mag, reserve: def.infinite ? 0 : def.startReserve };
+    }
+    p.weapon = null;
+    switchWeapon(this, 'rifle', true);
+    p.dead = false;
+    this.input.fire = false; this.input.ads = false; this.input.firePressed = false;
+    this.input.jumpPressed = false; this.input.interactPressed = false; this.input.keys = {};
+    this.camera.fov = 78;
+    this.camera.updateProjectionMatrix();
+    this.viewmodels.root.visible = true;
+    this.muzzleFlash.visible = false;
+    this.postPass.uniforms.uScope.value = 0;
+    this.state = 'playing';
+    arena.setupMatch(welcome);
+    if (this.ui) this.ui.startArenaHud(this.level, { fragLimit: arena.fragLimit });
+    this.audio.startMusic(this.level.theme.music, 'normal');
+    this.requestLock();
+  }
+
+  _arenaCamera(t) {
+    const r = 30;
+    const ang = t * 0.07;
+    this.camera.position.set(Math.cos(ang) * r, 16 + Math.sin(t * 0.13) * 1.5, Math.sin(ang) * r);
+    this.camera.lookAt(0, 1.5, 0);
+  }
+
+  _updateArenaPlaying(dt) {
+    const a = this.arena, p = this.player;
+    if (!a || !p) return;
+    this.stats.time += dt;
+    if (!a.frozen && !a.ended) {
+      if (!p.dead) {
+        this._updatePlayer(dt);
+        updateWeapons(this, dt);
+      } else {
+        this.deathT += dt;
+        this.input.firePressed = false;
+      }
+    } else {
+      this.input.firePressed = false;
+      this.input.fire = false;
+      this.input.ads = false;
+    }
+    updateViewModel(this, dt);
+    a.update(dt);
+    this.shake = Math.max(0, this.shake - dt * 2.5);
+    this.tracerGlow = Math.max(0, this.tracerGlow - dt * 1.4);
+    this._updateCameraPlaying(dt);
   }
 
   // -------------------------------------------------------------------------
@@ -671,6 +809,7 @@ export class Game {
 
   quitToTitle() {
     this.audio.stopMusic();
+    if (this.mode === 'arena' || this.arena || this.state === 'arena_lobby') this._teardownArena();
     this.showTitle();
   }
 
@@ -1347,9 +1486,10 @@ export class Game {
     const st = this.state;
     const ui = this.ui;
 
-    if (st === 'title' || st === 'select' || st === 'briefing') {
+    if (st === 'title' || st === 'select' || st === 'briefing' || st === 'arena_lobby') {
       this._updateWorldAmbient(dt);
-      this._titleCamera(this.time);
+      if (st === 'arena_lobby') this._arenaCamera(this.time);
+      else this._titleCamera(this.time);
       if (ui && ui.updateTitle) ui.updateTitle(dt);
       this._updatePostFx();
       return;
@@ -1370,6 +1510,13 @@ export class Game {
     if (st === 'playing' || st === 'victory') {
       this._updateTimers(dt);
       if (st === 'playing') {
+        if (this.mode === 'arena' && this.arena) {
+          this._updateArenaPlaying(dt);
+          this._updateWorldAmbient(dt);
+          if (ui && ui.updateHud) ui.updateHud(dt);
+          this._updatePostFx();
+          return;
+        }
         this._updatePlaying(dt);
         if (this.state !== 'playing') { // extraction may have switched state
           this._updatePostFx();
@@ -1450,6 +1597,15 @@ export class Game {
       pickups: this.pickups.filter((pk) => !pk.taken).length,
       stats: { ...this.stats },
       unlocked: this.unlocked, diff: this.diffId, bypassLock: this.bypassLock,
+      mode: this.mode,
+      arena: this.arena ? {
+        status: this.arena.status, myId: this.arena.myId, state: this.arena.state,
+        ended: this.arena.ended, frozen: this.arena.frozen,
+        players: this.arena.players.size,
+        kills: (this.arena.players.get(this.arena.myId) || {}).kills || 0,
+        deaths: (this.arena.players.get(this.arena.myId) || {}).deaths || 0,
+        timeLeft: this.arena.timeLeft, ping: this.arena.ping,
+      } : null,
     };
   }
 
@@ -1574,6 +1730,10 @@ export function createDebugApi(game) {
     pause: () => { game.pause(); return game.state; },
     resume: () => { game.resume(); return game.state; },
     quit: () => { game.quitToTitle(); return game.state; },
+    openArena: () => { game.openArena(); return game.state; },
+    connectArena: (url, name) => { game.connectArena(url, name); return game.state; },
+    arenaState: () => game.debugState().arena,
+    leaveArena: () => { game.quitToTitle(); return game.state; },
     forceFinish: () => { game.debugForceFinish(); return game.state; },
     key: (code, down = true) => { game.input.keys[code] = down; },
     press: (code) => { game._onKeyDown({ code, repeat: false, preventDefault() {} }); },

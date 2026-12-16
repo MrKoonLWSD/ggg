@@ -57,6 +57,21 @@
         <div class="meta-row"><span>SCORE</span><b id="meta-score">0</b></div>
       </div>
 
+      <!-- multiplayer arena overlays -->
+      <div id="arena-board" class="hud-only panel hidden"></div>
+      <div id="arena-death" class="hud-only hidden">
+        <div class="ad-title">ELIMINATED</div>
+        <div id="arena-death-by" class="ad-by"></div>
+        <div class="ad-timer">RESPAWN IN <span id="arena-death-sec">3</span></div>
+      </div>
+      <div id="arena-result" class="hud-only hidden">
+        <div class="ar-stamp">MATCH COMPLETE</div>
+        <div id="arena-result-title" class="ar-title">VICTORY</div>
+        <div id="arena-result-reason" class="ar-reason"></div>
+        <div id="arena-result-board" class="ar-board"></div>
+        <div class="ar-next">NEXT MATCH IN <span id="arena-result-sec">10</span></div>
+      </div>
+
       <!-- crosshair -->
       <div id="crosshair" class="hud-only">
         <i class="ch-line ch-up"></i>
@@ -135,6 +150,7 @@
         </p>
         <div class="title-buttons">
           <button id="btn-start" class="btn btn-primary">START OPERATION</button>
+          <button id="btn-title-arena" class="btn btn-arena">MULTIPLAYER ARENA</button>
           <button id="btn-howto" class="btn">HOW TO PLAY</button>
           <button id="btn-sound" class="btn btn-ghost">SOUND: ON</button>
         </div>
@@ -161,6 +177,43 @@
       <div class="title-footer">
         <span>BUILD 1.0 // CEL-SHADED ANIME FPS</span>
         <span>HEADPHONES RECOMMENDED</span>
+      </div>
+    </section>
+
+    <!-- ============================ ARENA =============================== -->
+    <section id="screen-arena" class="screen hidden">
+      <div class="screen-head">
+        <div>
+          <div class="eyebrow">NIGHTJAR OUTFIT // NETWORK ARENA</div>
+          <h2>NEON FOUNDRY</h2>
+        </div>
+        <div class="head-right">
+          <button id="btn-arena-back" class="btn small">◂ BACK</button>
+        </div>
+      </div>
+      <div class="arena-lobby">
+        <div class="arena-lobby-left">
+          <p class="brief-text">Eight operatives drop into a rain-slick neon foundry. No extraction, no backup, no excuses — just a live scoreboard and a frag limit. Bots fill the room automatically when the match is quiet.</p>
+          <div class="arena-field">
+            <label for="arena-name">CALLSIGN</label>
+            <input id="arena-name" type="text" maxlength="14" autocomplete="off" spellcheck="false" placeholder="ROOK" />
+          </div>
+          <div class="arena-field">
+            <label for="arena-url">ARENA SERVER (WEBSOCKET)</label>
+            <input id="arena-url" type="text" autocomplete="off" spellcheck="false" placeholder="ws://localhost:8080/ws" />
+          </div>
+          <button id="btn-arena-connect" class="btn btn-primary btn-deploy">DEPLOY TO ARENA ▸</button>
+          <div id="arena-status" class="arena-status">READY</div>
+        </div>
+        <div class="arena-lobby-right">
+          <div class="lbl">MATCH RULES</div>
+          <div class="arena-rules">
+            <div class="arena-rule"><b>FREE-FOR-ALL DEATHMATCH</b><span>First operative to reach the frag limit wins. Match auto-restarts after the podium.</span></div>
+            <div class="arena-rule"><b>FULL ARSENAL</b><span>All four weapons spawn with you every life. Weapon caches, medkits, plates, ammo and barrels respawn on timers.</span></div>
+            <div class="arena-rule"><b>SERVER AUTHORITATIVE</b><span>Hitscan, headshots, pickups and respawns are resolved on the server. Even the bots play by its rules.</span></div>
+            <div class="arena-rule"><b>HOW TO JOIN</b><span>Share the page URL and server address. Run <code>npm run server</code> (or <code>npm start</code>) and open the site served on port 8080, or use <code>npm run dev</code> with the game server running alongside.</span></div>
+          </div>
+        </div>
       </div>
     </section>
 

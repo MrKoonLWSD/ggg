@@ -119,6 +119,7 @@ function finishReload(game) {
   }
   game.audio.play('reloadEnd');
   p.reloadT = 0; p.reloadActive = false;
+  if (game.mode === 'arena' && game.arena) game.arena.onLocalReloadFinished(game);
 }
 
 export function currentSpread(game) {
@@ -134,6 +135,7 @@ export function currentSpread(game) {
 export function tryFire(game) {
   const p = game.player;
   if (!p || p.dead || game.state !== 'playing') return false;
+  if (game.mode === 'arena' && game.arena) return game.arena.fire(game);
   const def = WEAPONS[p.weapon], inv = game.inv[p.weapon];
   if (p.fireCD > 0 || p.reloadT > 0 || p.switchT > 0 || p.pendingFinal > 0) return false;
   if (inv.mag <= 0) {
@@ -214,7 +216,12 @@ export function tryFire(game) {
     game.audio.play(anyKill ? 'kill' : anyHead ? 'headshot' : 'hit');
   }
 
-  // recoil & feedback
+  fireFeedback(game, p, def);
+  return true;
+}
+
+// Recoil, viewmodel kick, muzzle audio/flash — shared by campaign and arena.
+export function fireFeedback(game, p, def) {
   const adsK = 0.62 + 0.38 * (1 - p.adsT);
   p.recoilPitch += def.recoil * (0.7 + Math.random() * 0.3) * adsK;
   p.recoilYaw += (Math.random() - 0.5) * def.recoil * 0.65 * adsK;
@@ -225,7 +232,6 @@ export function tryFire(game) {
   if (p.weapon === 'rail') { game.tracerGlow = 0.4; }
   game.audio.play(def.fireSound, { vol: 0.9, rate: 0.97 + Math.random() * 0.06 });
   if (game.vmLight) game.vmLight.intensity = 2.3;
-  return true;
 }
 
 function setTimeoutSfx(game, name, delay, opts) {
